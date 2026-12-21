@@ -5,28 +5,33 @@ use std::sync::{Arc, RwLock};
 
 #[derive(Clone)]
 pub struct StateKey {
-    value: Arc<str>,
+    module: Arc<str>,
+    component: Arc<str>,
+    slot: Arc<str>,
+    encoded: Arc<str>,
     hash: u64,
 }
 
 impl StateKey {
     pub fn new(module: impl AsRef<str>, component: impl AsRef<str>, slot: impl AsRef<str>) -> Self {
-        let value = format!(
-            "{}::{}::{}",
-            module.as_ref(),
-            component.as_ref(),
-            slot.as_ref()
-        );
+        let module = Arc::from(module.as_ref());
+        let component = Arc::from(component.as_ref());
+        let slot = Arc::from(slot.as_ref());
+        let encoded: Arc<str> = Arc::from(encode(&module, &component, &slot).as_str());
         let mut hasher = Fnv64::default();
-        value.hash(&mut hasher);
+        encoded.hash(&mut hasher);
+
         Self {
-            value: Arc::from(value),
+            module,
+            component,
+            slot,
+            encoded,
             hash: hasher.finish(),
         }
     }
 
     pub fn as_str(&self) -> &str {
-        &self.value
+        &self.encoded
     }
 
     pub fn hash(&self) -> u64 {
@@ -34,24 +39,40 @@ impl StateKey {
     }
 }
 
+fn encode(module: &str, component: &str, slot: &str) -> String {
+    format!(
+        "{:016x}{}{:016x}{}{:016x}{}",
+        module.len(),
+        module,
+        component.len(),
+        component,
+        slot.len(),
+        slot
+    )
+}
+
 impl fmt::Debug for StateKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_tuple("StateKey")
-            .field(&self.value)
+            .field(&self.encoded)
             .finish()
     }
 }
 
 impl fmt::Display for StateKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.value)
+        write!(
+            formatter,
+            "{}::{}::{}",
+            self.module, self.component, self.slot
+        )
     }
 }
 
 impl PartialEq for StateKey {
     fn eq(&self, other: &Self) -> bool {
-        self.hash == other.hash && self.value == other.value
+        self.module == other.module && self.component == other.component && self.slot == other.slot
     }
 }
 
@@ -88,47 +109,56 @@ impl Hasher for Fnv64 {
     }
 }
 
-type Subscriber<T> = Box<dyn Fn(&T) + Send + Sync>;
+type Subscriber<T> = Arc<dyn Fn(&Arc<T>) + Send + Sync>;
 
 pub struct Signal<T> {
-    value: Arc<RwLock<T>>,
+    value: Arc<RwLock<Arc<T>>>,
     subscribers: Arc<RwLock<VecDeque<Subscriber<T>>>>,
 }
 
 impl<T> Signal<T> {
     pub fn new(value: T) -> Self {
         Self {
-            value: Arc::new(RwLock::new(value)),
+            value: Arc::new(RwLock::new(Arc::new(value))),
             subscribers: Arc::new(RwLock::new(VecDeque::new())),
         }
     }
 
     pub fn set(&self, new_value: T) {
+        let value = Arc::new(new_value);
         {
-            let mut value = self.value.write().expect("signal lock poisoned");
-            *value = new_value;
+            let mut current = self.value.write().expect("signal lock poisoned");
+            *current = Arc::clone(&value);
         }
 
-        let subscribers = self
-            .subscribers
-            .read()
-            .expect("signal subscribers poisoned");
-        for subscriber in subscribers.iter() {
-            subscriber(&*self.value.read().expect("signal lock poisoned"));
+        let subscribers: Vec<_> = {
+            let subscribers = self
+                .subscribers
+                .read()
+                .expect("signal subscribers poisoned");
+            subscribers.iter().cloned().collect()
+        };
+
+        for subscriber in subscribers {
+            subscriber(&value);
         }
     }
 
-    pub fn subscribe(&self, subscriber: impl Fn(&T) + Send + Sync + 'static) {
+    pub fn subscribe(&self, subscriber: impl Fn(&Arc<T>) + Send + Sync + 'static) {
         self.subscribers
             .write()
             .expect("signal subscribers poisoned")
-            .push_back(Box::new(subscriber));
+            .push_back(Arc::new(subscriber));
     }
 }
 
 impl<T: Clone> Signal<T> {
     pub fn get(&self) -> T {
-        self.value.read().expect("signal lock poisoned").clone()
+        self.value
+            .read()
+            .expect("signal lock poisoned")
+            .as_ref()
+            .clone()
     }
 }
 
@@ -155,15 +185,38 @@ mod tests {
     }
 
     #[test]
+    fn state_key_fields_do_not_collide() {
+        let first = StateKey::new("app::counter", "Counter", "count");
+        let second = StateKey::new("app", "counter::Counter", "count");
+
+        assert_ne!(first, second);
+        assert_ne!(first.hash(), second.hash());
+    }
+
+    #[test]
     fn signal_notifies_subscribers() {
         let signal = Signal::new(0_u32);
         let observed = Signal::new(0_u32);
         let observed_in_closure = observed.clone();
-        signal.subscribe(move |value| observed_in_closure.set(*value));
+        signal.subscribe(move |value| observed_in_closure.set((**value) + 1));
 
         signal.set(1);
         signal.set(2);
 
-        assert_eq!(observed.get(), 2);
+        assert_eq!(observed.get(), 3);
+    }
+
+    #[test]
+    fn notification_releases_signal_locks() {
+        let signal = Signal::new(0_u32);
+        let signal_in_callback = signal.clone();
+
+        signal.subscribe(move |_value| {
+            let _ = signal_in_callback.get();
+            let subscriber_signal = signal_in_callback.clone();
+            subscriber_signal.subscribe(|_| {});
+        });
+
+        signal.set(1);
     }
 }
