@@ -1,0 +1,6 @@
+[package]
+name = "vexr-hmr"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
