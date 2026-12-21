@@ -1,7 +1,22 @@
 [workspace]
 resolver = "2"
-members = ["crates/hmr"]
+members = [
+    "crates/core",
+    "crates/dev",
+    "crates/dom",
+    "crates/facade",
+    "crates/hmr",
+    "crates/macros",
+    "crates/reactive",
+    "crates/render",
+    "crates/rsx",
+    "crates/ssr",
+    "crates/view",
+]
 
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

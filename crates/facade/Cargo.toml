@@ -1,0 +1,13 @@
+[package]
+name = "vexr"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+vexr-core = { path = "../core" }
+vexr-reactive = { path = "../reactive" }
+vexr-render = { path = "../render" }
+vexr-view = { path = "../view" }
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "vexr-ssr"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+vexr-view = { path = "../view" }
+
+[lints]
+workspace = true
