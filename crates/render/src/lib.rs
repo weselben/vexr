@@ -29,6 +29,10 @@ pub fn apply_patches<R: HostRenderer>(renderer: &mut R, patches: &[Patch]) {
 }
 
 #[cfg(test)]
+#[path = "lib.contract.rs"]
+mod contract;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;

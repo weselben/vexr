@@ -82,6 +82,10 @@ impl fmt::Display for Node {
     }
 }
 
+#[cfg(test)]
+#[path = "lib.contract.rs"]
+mod contract;
+
 pub fn diff(old: &Node, new: &Node) -> Vec<Patch> {
     let mut patches = Vec::new();
     diff_node(old, new, Vec::new(), &mut patches);

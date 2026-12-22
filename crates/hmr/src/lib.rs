@@ -46,6 +46,10 @@ pub fn classify(old: &Node, new: &Node) -> EditKind {
 }
 
 #[cfg(test)]
+#[path = "lib.contract.rs"]
+mod contract;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use vexr_view::{Attribute, Element};
