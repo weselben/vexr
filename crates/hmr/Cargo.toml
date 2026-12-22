@@ -3,4 +3,8 @@ name = "vexr-hmr"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
+vexr-view = { path = "../view" }

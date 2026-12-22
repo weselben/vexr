@@ -1,0 +1,26 @@
+---
+title: "Conventions"
+description: "Vexr engineering and testing conventions."
+---
+
+## Keep It Simple
+
+Keep files small and avoid abstraction until a repeated pattern justifies it. Prefer explicit Rust over clever macros.
+
+## Component Design
+
+Vexr uses component-first composition. Public APIs should feel familiar to React and Nuxt developers, but they must map to idiomatic Rust rather than JavaScript-specific runtime behavior.
+
+## Testing
+
+Use standard Rust test placement:
+
+- Inline `#[cfg(test)]` tests for private behavior.
+- `crates/<crate>/tests/contracts.rs` for per-crate contracts.
+- `crates/facade/tests/contracts.rs` for cross-crate contracts.
+
+Do not create custom sidecar or suffix-based test formats.
+
+## Runtime Safety
+
+Workspace code is `unsafe`-free. WASM is limited to web targets where the browser boundary requires it. Node, npm, and Bun are not runtime dependencies.
