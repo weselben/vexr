@@ -161,7 +161,11 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
         .map(|attribute| format!(" {}=\"{}\"", attribute.name, escape_html(&attribute.value)))
         .collect::<String>();
 
-    if effective_namespace == Namespace::Html && is_void_element(tag) {
+    let breaks_out_to_html = matches!(effective_namespace, Namespace::Svg | Namespace::Mathml)
+        && is_html_breakout_element(element);
+    let is_html_parse_context = effective_namespace == Namespace::Html || breaks_out_to_html;
+
+    if is_html_parse_context && is_void_element(tag) {
         return format!("<{tag}{attributes}>");
     }
 
@@ -187,6 +191,11 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
     };
     let content = if is_html_raw_text {
         escape_raw_text(&content, tag)
+    } else if is_html_parse_context
+        && is_newline_sensitive_element(tag)
+        && content.starts_with('\n')
+    {
+        format!("\n{content}")
     } else {
         content
     };
@@ -222,6 +231,12 @@ fn is_void_element(tag: &str) -> bool {
 
 fn is_raw_text_element(tag: &str) -> bool {
     RAW_TEXT_ELEMENTS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(tag))
+}
+
+fn is_newline_sensitive_element(tag: &str) -> bool {
+    ["textarea", "pre", "listing"]
         .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(tag))
 }
@@ -313,6 +328,7 @@ fn is_json_type(value: &str) -> bool {
         || trimmed.eq_ignore_ascii_case("application/ld+json")
         || trimmed.eq_ignore_ascii_case("application/importmap+json")
         || value.eq_ignore_ascii_case("importmap")
+        || value.eq_ignore_ascii_case("speculationrules")
 }
 
 fn escape_raw_text(value: &str, tag: &str) -> String {

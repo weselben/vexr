@@ -98,6 +98,23 @@ fn parsed_document(html: String) -> RcDom {
     parse_document(RcDom::default(), ParseOpts::default()).one(html)
 }
 
+fn count_elements(node: &Handle, tag: &str) -> usize {
+    let mut count = 0;
+    let children = node.children.borrow().iter().cloned().collect::<Vec<_>>();
+    for child in children {
+        if let NodeData::Element { name, .. } = &child.data {
+            let local_name: &str = name.local.as_ref();
+            if local_name == tag {
+                count += 1;
+            }
+        }
+
+        count += count_elements(&child, tag);
+    }
+
+    count
+}
+
 fn first_element(node: &Handle, tag: &str) -> Option<Handle> {
     let children = node.children.borrow().iter().cloned().collect::<Vec<_>>();
     for child in children {
@@ -353,4 +370,52 @@ fn html_breakout_inside_nested_svg_enters_html_namespace() {
     let dom = parsed_document(html);
     assert!(first_element(&dom.document, "div").is_some());
     assert!(first_element(&dom.document, "script").is_some());
+}
+
+#[test]
+fn foreign_content_breakout_void_elements_render_once() {
+    let html = render_html(&element(
+        "svg",
+        Vec::new(),
+        vec![element("br", Vec::new(), Vec::new())],
+    ));
+
+    assert_eq!(html, "<svg><br></svg>");
+    assert_eq!(count_elements(&parsed_document(html).document, "br"), 1);
+}
+
+#[test]
+fn newline_sensitive_elements_preserve_leading_newlines() {
+    for tag in ["textarea", "pre", "listing"] {
+        let node = element(tag, Vec::new(), vec![Node::text("\nhello")]);
+        let html = render_html(&node);
+
+        assert_eq!(html, format!("<{tag}>\n\nhello</{tag}>"));
+        assert!(first_element(&parsed_document(html).document, tag).is_some());
+    }
+}
+
+#[test]
+fn speculationrules_script_payload_stays_valid_json() {
+    let script = element(
+        "script",
+        vec![Attribute {
+            name: "type".to_owned(),
+            value: "speculationrules".to_owned(),
+        }],
+        vec![Node::text(
+            r#"{"prefetch":[{"source":"list","urls":["/<!--<script>"]}]}"#,
+        )],
+    );
+    let html = render_html(&element("div", Vec::new(), vec![script]));
+
+    let parsed = parsed_document(html);
+    let script = first_element(&parsed.document, "script").expect("script element");
+    let payload = text_content(&script);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&payload).unwrap(),
+        serde_json::json!({
+            "prefetch": [{"source": "list", "urls": ["/<!--<script>"]}]
+        })
+    );
 }
