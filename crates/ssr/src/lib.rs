@@ -1,4 +1,4 @@
-use vexr_view::Node;
+use vexr_view::{Element, Node};
 
 const VOID_ELEMENTS: [&str; 13] = [
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
@@ -7,16 +7,35 @@ const VOID_ELEMENTS: [&str; 13] = [
 
 const RAW_TEXT_ELEMENTS: [&str; 2] = ["script", "style"];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Namespace {
+    Html,
+    Svg,
+}
+
 pub fn render_html(node: &Node) -> String {
+    render_html_in_namespace(node, Namespace::Html)
+}
+
+fn render_html_in_namespace(node: &Node, namespace: Namespace) -> String {
     match node {
         Node::Text(value) => escape_html(value),
-        Node::Element(element) => render_element(element),
-        Node::Fragment(children) => children.iter().map(render_html).collect(),
+        Node::Element(element) => render_element(element, namespace),
+        Node::Fragment(children) => children
+            .iter()
+            .map(|child| render_html_in_namespace(child, namespace))
+            .collect(),
     }
 }
 
-fn render_element(element: &vexr_view::Element) -> String {
+fn render_element(element: &Element, namespace: Namespace) -> String {
     let tag = &element.tag;
+    let child_namespace = if namespace == Namespace::Html && tag.eq_ignore_ascii_case("svg") {
+        Namespace::Svg
+    } else {
+        namespace
+    };
+
     let attributes = element
         .attributes
         .iter()
@@ -27,17 +46,32 @@ fn render_element(element: &vexr_view::Element) -> String {
         return format!("<{tag}{attributes}>");
     }
 
-    let children = if is_raw_text_element(tag) {
+    let content = if namespace == Namespace::Html && is_raw_text_element(tag) {
         element
             .children
             .iter()
-            .map(render_raw_child)
+            .map(|child| render_raw_child(child, child_namespace))
             .collect::<String>()
     } else {
-        element.children.iter().map(render_html).collect()
+        element
+            .children
+            .iter()
+            .map(|child| render_html_in_namespace(child, child_namespace))
+            .collect::<String>()
     };
 
-    format!("<{tag}{attributes}>{children}</{tag}>")
+    let content = if namespace == Namespace::Html && tag.eq_ignore_ascii_case("script") {
+        guard_script_double_escape(content)
+    } else {
+        content
+    };
+    let content = if namespace == Namespace::Html {
+        escape_raw_text(&content, tag)
+    } else {
+        content
+    };
+
+    format!("<{tag}{attributes}>{content}</{tag}>")
 }
 
 fn is_void_element(tag: &str) -> bool {
@@ -52,15 +86,60 @@ fn is_raw_text_element(tag: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(tag))
 }
 
-fn render_raw_child(node: &Node) -> String {
+fn render_raw_child(node: &Node, namespace: Namespace) -> String {
     match node {
-        Node::Text(value) => escape_raw_text(value),
-        other => escape_raw_text(&render_html(other)),
+        Node::Text(value) => value.clone(),
+        Node::Fragment(children) => children
+            .iter()
+            .map(|child| render_raw_child(child, namespace))
+            .collect(),
+        other => render_html_in_namespace(other, namespace),
     }
 }
 
-fn escape_raw_text(value: &str) -> String {
-    value.replace("</", "<\\/")
+fn guard_script_double_escape(content: String) -> String {
+    if contains_ascii_case_insensitive(&content, "<!--")
+        && contains_ascii_case_insensitive(&content, "<script")
+    {
+        return format!("{content}/*-->*/");
+    }
+
+    content
+}
+
+fn escape_raw_text(value: &str, tag: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut remaining = value;
+
+    while let Some(index) = remaining.find("</") {
+        let after_marker = &remaining[index + 2..];
+
+        if starts_with_ascii_case_insensitive(after_marker, tag) {
+            result.push_str(&remaining[..index]);
+            result.push_str("<\\/");
+            remaining = after_marker;
+        } else {
+            result.push_str(&remaining[..index + 2]);
+            remaining = after_marker;
+        }
+    }
+
+    result.push_str(remaining);
+    result
+}
+
+fn starts_with_ascii_case_insensitive(value: &str, prefix: &str) -> bool {
+    value
+        .as_bytes()
+        .iter()
+        .zip(prefix.as_bytes())
+        .all(|(value, prefix)| value.eq_ignore_ascii_case(prefix))
+}
+
+fn contains_ascii_case_insensitive(value: &str, needle: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    let needle = needle.to_ascii_lowercase();
+    value.contains(&needle)
 }
 
 fn escape_html(value: &str) -> String {
@@ -75,7 +154,7 @@ fn escape_html(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vexr_view::{Attribute, Element};
+    use vexr_view::Attribute;
 
     fn element(tag: &str, children: Vec<Node>) -> Node {
         Node::Element(Element {
@@ -85,14 +164,18 @@ mod tests {
         })
     }
 
+    fn attribute(name: &str, value: &str) -> Attribute {
+        Attribute {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+
     #[test]
     fn renders_nested_html() {
         let node = Node::Element(Element {
             tag: "div".to_owned(),
-            attributes: vec![Attribute {
-                name: "class".to_owned(),
-                value: "card".to_owned(),
-            }],
+            attributes: vec![attribute("class", "card")],
             children: vec![Node::text("hello")],
         });
 
@@ -103,10 +186,7 @@ mod tests {
     fn escapes_text_and_attribute_values() {
         let node = Node::Element(Element {
             tag: "div".to_owned(),
-            attributes: vec![Attribute {
-                name: "title".to_owned(),
-                value: "\" onmouseover=\"alert(1)".to_owned(),
-            }],
+            attributes: vec![attribute("title", "\" onmouseover=\"alert(1)")],
             children: vec![Node::text("<b>danger</b>")],
         });
 
@@ -118,16 +198,12 @@ mod tests {
 
     #[test]
     fn omits_void_element_end_tags() {
-        let node = Node::element("br");
-
-        assert_eq!(render_html(&node), "<br>");
+        assert_eq!(render_html(&Node::element("br")), "<br>");
     }
 
     #[test]
     fn matches_void_elements_case_insensitively() {
-        let node = Node::element("BR");
-
-        assert_eq!(render_html(&node), "<BR>");
+        assert_eq!(render_html(&Node::element("BR")), "<BR>");
     }
 
     #[test]
@@ -148,15 +224,59 @@ mod tests {
     }
 
     #[test]
-    fn prevents_raw_text_closing_tag_injection() {
+    fn renders_fragment_text_as_raw_text() {
+        let node = element("script", vec![Node::fragment(vec![Node::text("a && b")])]);
+
+        assert_eq!(render_html(&node), "<script>a && b</script>");
+    }
+
+    #[test]
+    fn escapes_only_the_current_raw_text_closing_tag() {
+        let node = element("script", vec![Node::text("a </re/.exec(s)")]);
+
+        assert_eq!(render_html(&node), "<script>a </re/.exec(s)</script>");
+    }
+
+    #[test]
+    fn escapes_closing_tags_split_across_children() {
         let node = element(
             "script",
-            vec![Node::text("</script><script>alert(1)</script>")],
+            vec![
+                Node::text("<"),
+                Node::text("/script><img src=x onerror=alert(1)>"),
+            ],
         );
 
         assert_eq!(
             render_html(&node),
-            "<script><\\/script><script>alert(1)<\\/script></script>"
+            "<script><\\/script><img src=x onerror=alert(1)></script>"
+        );
+    }
+
+    #[test]
+    fn escapes_svg_script_text() {
+        let node = element(
+            "svg",
+            vec![element(
+                "script",
+                vec![Node::text("<img src=x onerror=alert(1)>")],
+            )],
+        );
+
+        assert_eq!(
+            render_html(&node),
+            "<svg><script>&lt;img src=x onerror=alert(1)&gt;</script></svg>"
+        );
+    }
+
+    #[test]
+    fn guards_script_double_escape_state() {
+        let script = element("script", vec![Node::text("const x = \"<!--<script>\";")]);
+        let node = element("div", vec![script, element("p", vec![Node::text("after")])]);
+
+        assert_eq!(
+            render_html(&node),
+            "<div><script>const x = \"<!--<script>\";/*-->*/</script><p>after</p></div>"
         );
     }
 }
