@@ -263,15 +263,23 @@ impl<T> Signal<T> {
 }
 
 impl<T: Clone> Signal<T> {
+    /// Returns the committed value without running subscriber callbacks.
+    pub fn get(&self) -> T {
+        let value = self.value.read().expect("signal lock poisoned").clone();
+        T::clone(value.as_ref())
+    }
+
     /// Returns the committed value and synchronously drains queued
     /// notifications when the caller is the first reader to recover them.
-    pub fn get(&self) -> T {
+    ///
+    /// Unlike [`Signal::get`], this method can fail if a notification
+    /// subscriber panics.
+    pub fn get_recovering_notifications(&self) -> T {
         if let Some(value) = self.claim_pending() {
             self.notify(value);
         }
 
-        let value = self.value.read().expect("signal lock poisoned").clone();
-        T::clone(value.as_ref())
+        self.get()
     }
 }
 
@@ -672,6 +680,10 @@ mod tests {
 
         let current = signal.get();
         assert_eq!(current.id, 2);
+        assert_eq!(*observed.lock().expect("observed lock"), vec![1]);
+
+        let recovered = signal.get_recovering_notifications();
+        assert_eq!(recovered.id, 2);
         assert_eq!(*observed.lock().expect("observed lock"), vec![1, 2]);
     }
 
@@ -758,7 +770,7 @@ mod tests {
             .expect("events lock")
             .retain(|event| *event != "notify");
 
-        let result = catch_unwind(AssertUnwindSafe(|| signal.get()));
+        let result = catch_unwind(AssertUnwindSafe(|| signal.get_recovering_notifications()));
         assert!(result.is_err());
         assert!(!events.lock().expect("events lock").contains(&"clone"));
     }
