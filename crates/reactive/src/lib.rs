@@ -138,7 +138,7 @@ impl<T> Signal<T> {
     pub fn set(&self, new_value: T) {
         let value = Arc::new(new_value);
         let old_value: Option<Arc<T>>;
-        let dispatch_value;
+        let mut dispatch_value: Option<Arc<T>>;
 
         {
             let mut notifications = self.notifications.lock().expect("notifications poisoned");
@@ -158,11 +158,20 @@ impl<T> Signal<T> {
             }
         }
 
+        let owns_dispatch = dispatch_value.is_some();
+
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(old_value))) {
-            self.notifications
-                .lock()
-                .expect("notifications poisoned")
-                .active = false;
+            if owns_dispatch {
+                let mut notifications = self.notifications.lock().expect("notifications poisoned");
+
+                if let Some(value) = dispatch_value.take() {
+                    notifications.pending.push_front(value);
+                }
+
+                notifications.active = false;
+                drop(notifications);
+            }
+
             resume_unwind(payload);
         }
 
@@ -198,6 +207,17 @@ impl<T> Signal<T> {
             match notifications.pending.pop_front() {
                 Some(next_value) => {
                     drop(notifications);
+                    let result = catch_unwind(AssertUnwindSafe(|| drop(pending_value)));
+
+                    if let Err(payload) = result {
+                        let mut notifications =
+                            self.notifications.lock().expect("notifications poisoned");
+                        notifications.pending.push_front(next_value);
+                        notifications.active = false;
+                        drop(notifications);
+                        resume_unwind(payload);
+                    }
+
                     pending_value = next_value;
                 }
                 None => {
@@ -376,6 +396,172 @@ mod tests {
 
         let retained_signal = holder.lock().expect("holder lock").take();
         drop(retained_signal);
+    }
+
+    #[test]
+    fn queued_setter_destructor_panic_preserves_dispatch_ownership() {
+        #[derive(Clone)]
+        struct Payload {
+            id: u32,
+            panic_on_drop: bool,
+        }
+
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                if self.panic_on_drop {
+                    panic!("payload destructor panic");
+                }
+            }
+        }
+
+        let signal = Signal::new(Payload {
+            id: 1,
+            panic_on_drop: false,
+        });
+        *signal.value.write().expect("signal lock") = Arc::new(Payload {
+            id: 2,
+            panic_on_drop: true,
+        });
+        signal
+            .notifications
+            .lock()
+            .expect("notifications lock")
+            .active = true;
+
+        let queued = catch_unwind(AssertUnwindSafe(|| {
+            signal.set(Payload {
+                id: 3,
+                panic_on_drop: false,
+            });
+        }));
+
+        assert!(queued.is_err());
+
+        let notifications = signal.notifications.lock().expect("notifications lock");
+        assert!(notifications.active);
+        assert_eq!(notifications.pending.front().map(|value| value.id), Some(3));
+    }
+
+    #[test]
+    fn claimed_dispatch_destructor_panic_preserves_notification() {
+        #[derive(Clone)]
+        struct Payload {
+            id: u32,
+            panic_on_drop: Arc<std::sync::atomic::AtomicBool>,
+        }
+
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                if self.panic_on_drop.load(std::sync::atomic::Ordering::SeqCst) {
+                    panic!("payload destructor panic");
+                }
+            }
+        }
+
+        let signal = Signal::new(Payload {
+            id: 1,
+            panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+        let observed = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let observed_in_callback = observed.clone();
+        signal.subscribe(move |value| {
+            observed_in_callback
+                .lock()
+                .expect("observed lock")
+                .push(value.id);
+        });
+
+        signal
+            .value
+            .read()
+            .expect("signal lock")
+            .panic_on_drop
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let claimed = catch_unwind(AssertUnwindSafe(|| {
+            signal.set(Payload {
+                id: 2,
+                panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            });
+        }));
+        assert!(claimed.is_err());
+        assert!(
+            !signal
+                .notifications
+                .lock()
+                .expect("notifications lock")
+                .active
+        );
+
+        signal.set(Payload {
+            id: 3,
+            panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+
+        assert_eq!(*observed.lock().expect("observed lock"), vec![2, 3]);
+    }
+
+    #[test]
+    fn drain_destructor_panic_preserves_next_notification() {
+        #[derive(Clone)]
+        struct Payload {
+            id: u32,
+            panic_on_drop: Arc<std::sync::atomic::AtomicBool>,
+        }
+
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                if self.panic_on_drop.load(std::sync::atomic::Ordering::SeqCst) {
+                    panic!("payload destructor panic");
+                }
+            }
+        }
+
+        let signal = Signal::new(Payload {
+            id: 0,
+            panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+        let observed = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let observed_in_callback = observed.clone();
+        let signal_in_callback = signal.clone();
+
+        signal.subscribe(move |value| {
+            observed_in_callback
+                .lock()
+                .expect("observed lock")
+                .push(value.id);
+
+            if value.id == 1 {
+                signal_in_callback.set(Payload {
+                    id: 2,
+                    panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                });
+                value
+                    .panic_on_drop
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+
+        let drained = catch_unwind(AssertUnwindSafe(|| {
+            signal.set(Payload {
+                id: 1,
+                panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            });
+        }));
+        assert!(drained.is_err());
+        assert!(
+            !signal
+                .notifications
+                .lock()
+                .expect("notifications lock")
+                .active
+        );
+
+        signal.set(Payload {
+            id: 3,
+            panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+
+        assert_eq!(*observed.lock().expect("observed lock"), vec![1, 2, 3]);
     }
 
     #[test]
