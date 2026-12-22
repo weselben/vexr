@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone)]
@@ -146,9 +147,21 @@ impl<T> Signal<T> {
                 return;
             }
 
+            if let Some(next_value) = notifications.pending.pop_front() {
+                notifications.pending.push_back(value);
+                drop(notifications);
+                drop(current);
+                self.notify(next_value);
+                return;
+            }
+
             notifications.active = true;
         }
 
+        self.notify(value);
+    }
+
+    fn notify(&self, value: Arc<T>) {
         let mut pending_value = value;
         loop {
             let subscribers: Vec<_> = {
@@ -160,7 +173,15 @@ impl<T> Signal<T> {
             };
 
             for subscriber in subscribers {
-                subscriber(&pending_value);
+                let result = catch_unwind(AssertUnwindSafe(|| subscriber(&pending_value)));
+
+                if let Err(payload) = result {
+                    self.notifications
+                        .lock()
+                        .expect("notifications poisoned")
+                        .active = false;
+                    resume_unwind(payload);
+                }
             }
 
             let mut notifications = self.notifications.lock().expect("notifications poisoned");
@@ -283,6 +304,33 @@ mod tests {
         }
 
         assert_eq!(observed.get(), vec![1; 64]);
+    }
+
+    #[test]
+    fn subscriber_panic_releases_notification_ownership_and_preserves_queue() {
+        let signal = Signal::new(0_u32);
+        let observed = Signal::new(Vec::<u32>::new());
+        let observed_in_callback = observed.clone();
+        let signal_in_callback = signal.clone();
+
+        signal.subscribe(move |value| match **value {
+            1 => {
+                signal_in_callback.set(2);
+                panic!("subscriber panic");
+            }
+            value => {
+                let mut values = observed_in_callback.get();
+                values.push(value);
+                observed_in_callback.set(values);
+            }
+        });
+
+        let result = catch_unwind(AssertUnwindSafe(|| signal.set(1)));
+        assert!(result.is_err());
+
+        signal.set(3);
+
+        assert_eq!(observed.get(), vec![2, 3]);
     }
 
     #[test]

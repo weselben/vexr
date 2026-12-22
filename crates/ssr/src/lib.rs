@@ -85,9 +85,9 @@ fn is_safe_tag_name(tag: &str) -> bool {
     let mut characters = tag.chars();
     let first = characters.next();
 
-    matches!(first, Some(first) if first.is_ascii_alphabetic())
+    matches!(first, Some(first) if first.is_alphabetic())
         && tag.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | ':' | '.')
+            character.is_alphanumeric() || matches!(character, '-' | '_' | ':' | '.')
         })
 }
 
@@ -95,9 +95,9 @@ fn is_safe_attribute_name(name: &str) -> bool {
     let mut characters = name.chars();
     let first = characters.next();
 
-    matches!(first, Some(first) if first.is_ascii_alphabetic() || first == '_')
+    matches!(first, Some(first) if first.is_alphabetic() || first == '_')
         && name.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | ':' | '.')
+            character.is_alphanumeric() || matches!(character, '-' | '_' | ':' | '.')
         })
 }
 
@@ -145,13 +145,18 @@ fn guard_script_double_escape(content: String, element: &Element) -> String {
 }
 
 fn is_json_script(element: &Element) -> bool {
-    element.attributes.iter().any(|attribute| {
-        attribute.name.eq_ignore_ascii_case("type")
-            && attribute
-                .value
-                .trim()
-                .eq_ignore_ascii_case("application/json")
-    })
+    element
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name.eq_ignore_ascii_case("type"))
+        .is_some_and(|attribute| is_json_type(&attribute.value))
+}
+
+fn is_json_type(value: &str) -> bool {
+    let value = value.trim();
+
+    value.eq_ignore_ascii_case("application/json")
+        || value.eq_ignore_ascii_case("application/ld+json")
 }
 
 fn escape_raw_text(value: &str, tag: &str) -> String {
@@ -270,6 +275,48 @@ mod tests {
     #[test]
     fn matches_void_elements_case_insensitively() {
         assert_eq!(render_html(&Node::element("BR")), "<BR>");
+    }
+
+    #[test]
+    fn preserves_valid_unicode_names() {
+        let node = Node::Element(Element {
+            tag: "math-α".to_owned(),
+            attributes: vec![attribute("data-état", "ready")],
+            children: Vec::new(),
+        });
+
+        assert_eq!(render_html(&node), "<math-α data-état=\"ready\"></math-α>");
+    }
+
+    #[test]
+    fn uses_the_first_type_attribute_for_script_data() {
+        let mut node = element("script", vec![Node::text("const x = \"ready\";")]);
+
+        if let Node::Element(ref mut element) = node {
+            element.attributes = vec![
+                attribute("type", "text/javascript"),
+                attribute("type", "application/json"),
+            ];
+        }
+
+        assert_eq!(
+            render_html(&node),
+            "<script type=\"text/javascript\" type=\"application/json\">const x = \"ready\";</script>"
+        );
+    }
+
+    #[test]
+    fn preserves_json_ld_syntax() {
+        let mut node = element("script", vec![Node::text(r#"{"x":"<script <!--"}"#)]);
+
+        if let Node::Element(ref mut element) = node {
+            element.attributes = vec![attribute("type", "application/ld+json")];
+        }
+
+        assert_eq!(
+            render_html(&node),
+            "<script type=\"application/ld+json\">{\"x\":\"\\u003cscript \\u003c!--\"}</script>"
+        );
     }
 
     #[test]

@@ -16,11 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: >-
-    ${{ (github.event_name == 'pull_request_target' ||
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/recheck-vouch')))
-      && format('pr-vouch-run-{0}', github.event.pull_request.number || github.event.issue.number)
-      || format('pr-vouch-run-{0}', github.run_id) }}
+  group: pr-vouch-run-${{ github.run_id }}
   cancel-in-progress: true
 
 jobs:
