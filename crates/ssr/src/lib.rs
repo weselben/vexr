@@ -12,6 +12,7 @@ enum Namespace {
     Html,
     Svg,
     Mathml,
+    MathmlIntegration,
 }
 
 pub fn render_html(node: &Node) -> String {
@@ -39,10 +40,16 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
         Namespace::Svg
     } else if namespace == Namespace::Html && tag.eq_ignore_ascii_case("math") {
         Namespace::Mathml
+    } else if namespace == Namespace::MathmlIntegration {
+        if is_mathml_integration_element(tag) {
+            Namespace::Mathml
+        } else {
+            Namespace::Html
+        }
     } else if (namespace == Namespace::Svg && is_svg_html_integration_point(tag))
         || (namespace == Namespace::Mathml && is_mathml_html_integration_point(element))
     {
-        Namespace::Html
+        Namespace::MathmlIntegration
     } else {
         namespace
     };
@@ -54,11 +61,12 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
         .map(|attribute| format!(" {}=\"{}\"", attribute.name, escape_html(&attribute.value)))
         .collect::<String>();
 
-    if namespace == Namespace::Html && is_void_element(tag) {
+    if namespace != Namespace::Svg && namespace != Namespace::Mathml && is_void_element(tag) {
         return format!("<{tag}{attributes}>");
     }
 
-    let is_html_raw_text = namespace == Namespace::Html && is_raw_text_element(tag);
+    let is_html_raw_text =
+        namespace != Namespace::Svg && namespace != Namespace::Mathml && is_raw_text_element(tag);
     let content = if is_html_raw_text {
         element
             .children
@@ -73,7 +81,10 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
             .collect::<String>()
     };
 
-    let content = if namespace == Namespace::Html && tag.eq_ignore_ascii_case("script") {
+    let content = if namespace != Namespace::Svg
+        && namespace != Namespace::Mathml
+        && tag.eq_ignore_ascii_case("script")
+    {
         guard_script_double_escape(content, element)
     } else {
         content
@@ -125,7 +136,17 @@ fn is_svg_html_integration_point(tag: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(tag))
 }
 
+fn is_mathml_integration_element(tag: &str) -> bool {
+    ["mglyph", "malignmark"]
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(tag))
+}
+
 fn is_mathml_html_integration_point(element: &Element) -> bool {
+    if is_mathml_integration_element(element.tag.as_str()) {
+        return false;
+    }
+
     if ["mi", "mo", "mn", "ms", "mtext"]
         .iter()
         .any(|candidate| element.tag.eq_ignore_ascii_case(candidate))
@@ -133,13 +154,19 @@ fn is_mathml_html_integration_point(element: &Element) -> bool {
         return true;
     }
 
-    element.tag.eq_ignore_ascii_case("annotation-xml")
-        && element.attributes.iter().any(|attribute| {
-            attribute.name.eq_ignore_ascii_case("encoding")
-                && (attribute.value.eq_ignore_ascii_case("text/html")
-                    || attribute
-                        .value
-                        .eq_ignore_ascii_case("application/xhtml+xml"))
+    if !element.tag.eq_ignore_ascii_case("annotation-xml") {
+        return false;
+    }
+
+    element
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name.eq_ignore_ascii_case("encoding"))
+        .is_some_and(|attribute| {
+            attribute.value.eq_ignore_ascii_case("text/html")
+                || attribute
+                    .value
+                    .eq_ignore_ascii_case("application/xhtml+xml")
         })
 }
 

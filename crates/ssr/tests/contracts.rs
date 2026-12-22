@@ -79,6 +79,26 @@ fn text_content(node: &Handle) -> String {
         .collect()
 }
 
+fn contains_element(node: &Handle, tag: &str) -> bool {
+    let mut children = node.children.borrow().iter().cloned().collect::<Vec<_>>();
+    while let Some(child) = children.pop() {
+        match &child.data {
+            NodeData::Element { name, .. } => {
+                let local_name: &str = name.local.as_ref();
+                if local_name == tag {
+                    return true;
+                }
+            }
+            _ => children.extend(child.children.borrow().iter().cloned()),
+        }
+    }
+    false
+}
+
+fn parsed_document(html: String) -> RcDom {
+    parse_document(RcDom::default(), ParseOpts::default()).one(html)
+}
+
 #[test]
 fn json_script_payload_and_following_sibling_survive_html_parsing() {
     let script = Node::Element(Element {
@@ -110,4 +130,75 @@ fn json_script_payload_and_following_sibling_survive_html_parsing() {
         serde_json::from_str::<serde_json::Value>(&payload).unwrap(),
         serde_json::json!({"x": "<!--<script>"})
     );
+}
+
+#[test]
+fn duplicate_annotation_xml_encoding_uses_the_first_attribute() {
+    let script = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("<img src=x onerror=alert(1)>")],
+    );
+    let annotation = element(
+        "annotation-xml",
+        vec![
+            Attribute {
+                name: "encoding".to_owned(),
+                value: "application/xml".to_owned(),
+            },
+            Attribute {
+                name: "encoding".to_owned(),
+                value: "text/html".to_owned(),
+            },
+        ],
+        vec![script],
+    );
+    let html = render_html(&element("math", Vec::new(), vec![annotation]));
+
+    assert!(html.contains("&lt;img"));
+    assert!(!contains_element(&parsed_document(html).document, "img"));
+}
+
+#[test]
+fn mathml_text_integration_children_keep_the_mathml_namespace() {
+    let img = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("<img src=x onerror=alert(1)>")],
+    );
+    let mglyph = element(
+        "mglyph",
+        Vec::new(),
+        vec![element("style", Vec::new(), vec![img])],
+    );
+    let html = render_html(&element(
+        "math",
+        Vec::new(),
+        vec![element("mtext", Vec::new(), vec![mglyph])],
+    ));
+
+    assert!(html.contains("&lt;img"));
+    assert!(!contains_element(&parsed_document(html).document, "img"));
+}
+
+#[test]
+fn mathml_text_integration_children_keep_malignmark_mathml_namespace() {
+    let img = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("<img src=x onerror=alert(1)>")],
+    );
+    let malignmark = element(
+        "malignmark",
+        Vec::new(),
+        vec![element("style", Vec::new(), vec![img])],
+    );
+    let html = render_html(&element(
+        "math",
+        Vec::new(),
+        vec![element("mtext", Vec::new(), vec![malignmark])],
+    ));
+
+    assert!(html.contains("&lt;img"));
+    assert!(!contains_element(&parsed_document(html).document, "img"));
 }
