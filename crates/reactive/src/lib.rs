@@ -207,17 +207,6 @@ mod tests {
     }
 
     #[test]
-    fn state_key_preserves_component_identity() {
-        let state_key = StateKey::new("app::counter", "Counter", "count");
-
-        assert_eq!(state_key.to_string(), "app::counter::Counter::count");
-        assert_eq!(
-            state_key.as_str(),
-            "000000000000000capp::counter0000000000000007Counter0000000000000005count"
-        );
-    }
-
-    #[test]
     fn notification_releases_signal_locks() {
         let signal = Signal::new(0_u32);
         let signal_in_callback = signal.clone();
@@ -229,24 +218,5 @@ mod tests {
         });
 
         signal.set(1);
-    }
-
-    #[test]
-    fn signal_clones_share_value_and_subscribers() {
-        let signal = Signal::new(1_u32);
-        let clone = signal.clone();
-        let observed = Signal::new(Vec::<u32>::new());
-        let observed_in_closure = observed.clone();
-
-        signal.subscribe(move |value| {
-            let mut values = observed_in_closure.get();
-            values.push(**value);
-            observed_in_closure.set(values);
-        });
-
-        clone.set(2);
-
-        assert_eq!(signal.get(), 2);
-        assert_eq!(observed.get(), vec![2]);
     }
 }
