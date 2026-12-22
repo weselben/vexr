@@ -11,6 +11,7 @@ const RAW_TEXT_ELEMENTS: [&str; 2] = ["script", "style"];
 enum Namespace {
     Html,
     Svg,
+    Mathml,
 }
 
 pub fn render_html(node: &Node) -> String {
@@ -36,7 +37,11 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
     }
     let child_namespace = if namespace == Namespace::Html && tag.eq_ignore_ascii_case("svg") {
         Namespace::Svg
-    } else if namespace == Namespace::Svg && is_html_integration_point(tag) {
+    } else if namespace == Namespace::Html && tag.eq_ignore_ascii_case("math") {
+        Namespace::Mathml
+    } else if (namespace == Namespace::Svg && is_svg_html_integration_point(tag))
+        || (namespace == Namespace::Mathml && is_mathml_html_integration_point(element))
+    {
         Namespace::Html
     } else {
         namespace
@@ -53,7 +58,8 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
         return format!("<{tag}{attributes}>");
     }
 
-    let content = if namespace == Namespace::Html && is_raw_text_element(tag) {
+    let is_html_raw_text = namespace == Namespace::Html && is_raw_text_element(tag);
+    let content = if is_html_raw_text {
         element
             .children
             .iter()
@@ -72,7 +78,7 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
     } else {
         content
     };
-    let content = if namespace == Namespace::Html {
+    let content = if is_html_raw_text {
         escape_raw_text(&content, tag)
     } else {
         content
@@ -113,10 +119,28 @@ fn is_raw_text_element(tag: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(tag))
 }
 
-fn is_html_integration_point(tag: &str) -> bool {
+fn is_svg_html_integration_point(tag: &str) -> bool {
     ["foreignObject", "desc", "title"]
         .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(tag))
+}
+
+fn is_mathml_html_integration_point(element: &Element) -> bool {
+    if ["mi", "mo", "mn", "ms", "mtext"]
+        .iter()
+        .any(|candidate| element.tag.eq_ignore_ascii_case(candidate))
+    {
+        return true;
+    }
+
+    element.tag.eq_ignore_ascii_case("annotation-xml")
+        && element.attributes.iter().any(|attribute| {
+            attribute.name.eq_ignore_ascii_case("encoding")
+                && (attribute.value.eq_ignore_ascii_case("text/html")
+                    || attribute
+                        .value
+                        .eq_ignore_ascii_case("application/xhtml+xml"))
+        })
 }
 
 fn render_raw_child(node: &Node, namespace: Namespace) -> String {
@@ -153,11 +177,11 @@ fn is_json_script(element: &Element) -> bool {
 }
 
 fn is_json_type(value: &str) -> bool {
-    let value = value.trim();
+    let trimmed = value.trim();
 
-    value.eq_ignore_ascii_case("application/json")
-        || value.eq_ignore_ascii_case("application/ld+json")
-        || value.eq_ignore_ascii_case("application/importmap+json")
+    trimmed.eq_ignore_ascii_case("application/json")
+        || trimmed.eq_ignore_ascii_case("application/ld+json")
+        || trimmed.eq_ignore_ascii_case("application/importmap+json")
         || value.eq_ignore_ascii_case("importmap")
 }
 
@@ -325,6 +349,20 @@ mod tests {
     }
 
     #[test]
+    fn keeps_spaced_import_map_types_as_data_blocks() {
+        let mut node = element("script", vec![Node::text("a<b")]);
+
+        if let Node::Element(ref mut element) = node {
+            element.attributes = vec![attribute("type", " importmap ")];
+        }
+
+        assert_eq!(
+            render_html(&node),
+            "<script type=\" importmap \">a<b</script>"
+        );
+    }
+
+    #[test]
     fn preserves_bare_import_map_scripts() {
         let mut node = element("script", vec![Node::text(r#"{"x":"<script <!--"}"#)]);
 
@@ -423,6 +461,64 @@ mod tests {
         assert_eq!(
             render_html(&node),
             "<div><script>const x = \"<!--<script>\";/*-->*/</script><p>after</p></div>"
+        );
+    }
+
+    #[test]
+    fn preserves_nested_same_tag_elements() {
+        let node = element("div", vec![element("div", vec![Node::text("inner")])]);
+
+        assert_eq!(render_html(&node), "<div><div>inner</div></div>");
+    }
+
+    #[test]
+    fn escapes_mathml_script_text() {
+        let node = element(
+            "math",
+            vec![element(
+                "script",
+                vec![Node::text("<img src=x onerror=alert(1)>")],
+            )],
+        );
+
+        assert_eq!(
+            render_html(&node),
+            "<math><script>&lt;img src=x onerror=alert(1)&gt;</script></math>"
+        );
+    }
+
+    #[test]
+    fn preserves_scripts_at_mathml_integration_points() {
+        let node = element(
+            "math",
+            vec![element(
+                "mtext",
+                vec![element("script", vec![Node::text("const x = \"ready\";")])],
+            )],
+        );
+
+        assert_eq!(
+            render_html(&node),
+            "<math><mtext><script>const x = \"ready\";</script></mtext></math>"
+        );
+    }
+
+    #[test]
+    fn preserves_scripts_at_annotation_xml_integration_points() {
+        let mut annotation = element(
+            "annotation-xml",
+            vec![element("script", vec![Node::text("const x = \"ready\";")])],
+        );
+
+        if let Node::Element(ref mut element) = annotation {
+            element.attributes = vec![attribute("encoding", "text/html")];
+        }
+
+        let node = element("math", vec![annotation]);
+
+        assert_eq!(
+            render_html(&node),
+            "<math><annotation-xml encoding=\"text/html\"><script>const x = \"ready\";</script></annotation-xml></math>"
         );
     }
 

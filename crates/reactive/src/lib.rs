@@ -195,10 +195,17 @@ impl<T> Signal<T> {
                 let result = catch_unwind(AssertUnwindSafe(|| subscriber(&pending_value)));
 
                 if let Err(payload) = result {
-                    self.notifications
-                        .lock()
-                        .expect("notifications poisoned")
-                        .active = false;
+                    let destructor_payload =
+                        catch_unwind(AssertUnwindSafe(|| drop(pending_value))).err();
+                    let mut notifications =
+                        self.notifications.lock().expect("notifications poisoned");
+                    notifications.active = false;
+                    drop(notifications);
+
+                    if let Some(destructor_payload) = destructor_payload {
+                        resume_unwind(destructor_payload);
+                    }
+
                     resume_unwind(payload);
                 }
             }
@@ -228,21 +235,41 @@ impl<T> Signal<T> {
         }
     }
 
+    fn claim_pending(&self) -> Option<Arc<T>> {
+        let mut notifications = self.notifications.lock().expect("notifications poisoned");
+
+        if notifications.active {
+            return None;
+        }
+
+        match notifications.pending.pop_front() {
+            Some(value) => {
+                notifications.active = true;
+                Some(value)
+            }
+            None => None,
+        }
+    }
+
     pub fn subscribe(&self, subscriber: impl Fn(&Arc<T>) + Send + Sync + 'static) {
         self.subscribers
             .write()
             .expect("signal subscribers poisoned")
             .push_back(Arc::new(subscriber));
+        if let Some(value) = self.claim_pending() {
+            self.notify(value);
+        }
     }
 }
 
 impl<T: Clone> Signal<T> {
     pub fn get(&self) -> T {
-        self.value
-            .read()
-            .expect("signal lock poisoned")
-            .as_ref()
-            .clone()
+        let value = self.value.read().expect("signal lock poisoned").clone();
+        let value = T::clone(value.as_ref());
+        if let Some(value) = self.claim_pending() {
+            self.notify(value);
+        }
+        value
     }
 }
 
@@ -589,6 +616,92 @@ mod tests {
         signal.set(3);
 
         assert_eq!(observed.get(), vec![2, 3]);
+    }
+
+    #[test]
+    fn subscriber_panic_recovers_queued_updates_after_pending_drop() {
+        #[derive(Clone)]
+        struct Payload {
+            id: u32,
+            panic_on_drop: Arc<std::sync::atomic::AtomicBool>,
+        }
+
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                if self.panic_on_drop.load(std::sync::atomic::Ordering::SeqCst) {
+                    panic!("payload destructor panic");
+                }
+            }
+        }
+
+        let signal = Signal::new(Payload {
+            id: 0,
+            panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+        let observed = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let observed_in_callback = observed.clone();
+        let signal_in_callback = signal.clone();
+
+        signal.subscribe(move |value| {
+            observed_in_callback
+                .lock()
+                .expect("observed lock")
+                .push(value.id);
+
+            if value.id == 1 {
+                signal_in_callback.set(Payload {
+                    id: 2,
+                    panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                });
+                value
+                    .panic_on_drop
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                panic!("subscriber panic");
+            }
+        });
+
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            signal.set(Payload {
+                id: 1,
+                panic_on_drop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            });
+        }));
+        assert!(result.is_err());
+
+        let current = signal.get();
+        assert_eq!(current.id, 2);
+        assert_eq!(*observed.lock().expect("observed lock"), vec![1, 2]);
+    }
+
+    #[test]
+    fn get_clones_without_holding_the_value_lock() {
+        struct ReentrantClone {
+            signal: Arc<Mutex<Option<Signal<ReentrantClone>>>>,
+        }
+
+        impl Clone for ReentrantClone {
+            fn clone(&self) -> Self {
+                if let Some(signal) = self.signal.lock().expect("holder lock").as_ref() {
+                    signal.set(ReentrantClone {
+                        signal: self.signal.clone(),
+                    });
+                }
+
+                Self {
+                    signal: self.signal.clone(),
+                }
+            }
+        }
+
+        let holder = Arc::new(Mutex::new(None));
+        let signal = Signal::new(ReentrantClone {
+            signal: holder.clone(),
+        });
+        *holder.lock().expect("holder lock") = Some(signal.clone());
+
+        let value = signal.get();
+        assert!(holder.lock().expect("holder lock").is_some());
+        let _ = value;
     }
 
     #[test]
