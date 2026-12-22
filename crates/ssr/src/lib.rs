@@ -107,7 +107,7 @@ fn render_raw_child(node: &Node, namespace: Namespace) -> String {
 
 fn guard_script_double_escape(content: String, element: &Element) -> String {
     if is_json_script(element) {
-        return content;
+        return content.replace('<', "\\u003c");
     }
 
     if contains_ascii_case_insensitive(&content, "<!--")
@@ -176,6 +176,7 @@ fn escape_html(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vexr_view::Attribute;
 
     fn element(tag: &str, children: Vec<Node>) -> Node {
@@ -362,7 +363,34 @@ mod tests {
 
         assert_eq!(
             render_html(&script),
-            "<script type=\"application/json\">{\"x\":\"<script> <!--\"}</script>"
+            "<script type=\"application/json\">{\"x\":\"\\u003cscript> \\u003c!--\"}</script>"
         );
+    }
+
+    #[test]
+    fn keeps_json_script_boundaries_and_siblings_parseable() {
+        let script = Node::Element(Element {
+            tag: "script".to_owned(),
+            attributes: vec![attribute("type", "application/json")],
+            children: vec![Node::text(r#"{"x":"<!--<script>"}"#.to_owned())],
+        });
+        let node = element("div", vec![script, element("p", vec![Node::text("after")])]);
+        let html = render_html(&node);
+
+        assert_eq!(
+            html,
+            r#"<div><script type="application/json">{"x":"\u003c!--\u003cscript>"}</script><p>after</p></div>"#
+        );
+
+        let opening_tag = "<script type=\"application/json\">";
+        let payload_start = html.find(opening_tag).expect("script opening tag") + opening_tag.len();
+        let payload_end = html.find("</script>").expect("script closing tag");
+        let payload = &html[payload_start..payload_end];
+
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(payload).unwrap(),
+            json!({"x": "<!--<script>"})
+        );
+        assert!(html.ends_with("</script><p>after</p></div>"));
     }
 }

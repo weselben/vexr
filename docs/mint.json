@@ -2,16 +2,18 @@
   "$schema": "https://mintlify.com/schema.json",
   "name": "Vexr",
   "theme": "prism",
-  "navigation": {
-    "groups": [
-      {
-        "group": "Getting Started",
-        "pages": ["index"]
-      },
-      {
-        "group": "Conventions",
-        "pages": ["conventions"]
-      }
-    ]
-  }
+  "favicon": "/favicon.svg",
+  "colors": {
+    "primary": "#0F766E"
+  },
+  "navigation": [
+    {
+      "group": "Getting Started",
+      "pages": ["index"]
+    },
+    {
+      "group": "Conventions",
+      "pages": ["conventions"]
+    }
+  ]
 }

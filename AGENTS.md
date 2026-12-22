@@ -59,7 +59,7 @@ Use standard Rust test placement:
 
 - Inline `#[cfg(test)] mod tests` for private behavior and internal invariants.
 - `crates/<crate>/tests/contracts.rs` for public per-crate contracts.
-- `crates/vexr/tests/contracts.rs` for cross-crate runtime contracts.
+- `crates/facade/tests/contracts.rs` for cross-crate runtime contracts.
 - Do not create `.contract.rs`, `*_test.rs`, or custom sidecar formats.
 
 Keep tests focused on observable behavior, not implementation trivia.
