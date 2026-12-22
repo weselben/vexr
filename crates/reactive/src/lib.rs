@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone)]
 pub struct StateKey {
@@ -111,8 +111,14 @@ impl Hasher for Fnv64 {
 
 type Subscriber<T> = Arc<dyn Fn(&Arc<T>) + Send + Sync>;
 
+struct NotificationState<T> {
+    active: bool,
+    pending: VecDeque<Arc<T>>,
+}
+
 pub struct Signal<T> {
     value: Arc<RwLock<Arc<T>>>,
+    notifications: Arc<Mutex<NotificationState<T>>>,
     subscribers: Arc<RwLock<VecDeque<Subscriber<T>>>>,
 }
 
@@ -120,6 +126,10 @@ impl<T> Signal<T> {
     pub fn new(value: T) -> Self {
         Self {
             value: Arc::new(RwLock::new(Arc::new(value))),
+            notifications: Arc::new(Mutex::new(NotificationState {
+                active: false,
+                pending: VecDeque::new(),
+            })),
             subscribers: Arc::new(RwLock::new(VecDeque::new())),
         }
     }
@@ -127,20 +137,43 @@ impl<T> Signal<T> {
     pub fn set(&self, new_value: T) {
         let value = Arc::new(new_value);
         {
+            let mut notifications = self.notifications.lock().expect("notifications poisoned");
             let mut current = self.value.write().expect("signal lock poisoned");
             *current = Arc::clone(&value);
+
+            if notifications.active {
+                notifications.pending.push_back(value);
+                return;
+            }
+
+            notifications.active = true;
         }
 
-        let subscribers: Vec<_> = {
-            let subscribers = self
-                .subscribers
-                .read()
-                .expect("signal subscribers poisoned");
-            subscribers.iter().cloned().collect()
-        };
+        let mut pending_value = value;
+        loop {
+            let subscribers: Vec<_> = {
+                let subscribers = self
+                    .subscribers
+                    .read()
+                    .expect("signal subscribers poisoned");
+                subscribers.iter().cloned().collect()
+            };
 
-        for subscriber in subscribers {
-            subscriber(&value);
+            for subscriber in subscribers {
+                subscriber(&pending_value);
+            }
+
+            let mut notifications = self.notifications.lock().expect("notifications poisoned");
+            match notifications.pending.pop_front() {
+                Some(next_value) => {
+                    drop(notifications);
+                    pending_value = next_value;
+                }
+                None => {
+                    notifications.active = false;
+                    break;
+                }
+            }
         }
     }
 
@@ -166,6 +199,7 @@ impl<T> Clone for Signal<T> {
     fn clone(&self) -> Self {
         Self {
             value: Arc::clone(&self.value),
+            notifications: Arc::clone(&self.notifications),
             subscribers: Arc::clone(&self.subscribers),
         }
     }
@@ -219,6 +253,36 @@ mod tests {
         });
 
         signal.set(1);
+    }
+
+    #[test]
+    fn concurrent_sets_keep_their_subscription_order() {
+        let signal = Signal::new(0_u32);
+        let observed = Signal::new(Vec::<u32>::new());
+        signal.subscribe({
+            let observed = observed.clone();
+            move |value| {
+                let mut values = observed.get();
+                values.push(**value);
+                observed.set(values);
+            }
+        });
+        let setters = (0..4)
+            .map(|_| {
+                let signal = signal.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..16 {
+                        signal.set(1_u32);
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for thread in setters {
+            thread.join().expect("observer thread");
+        }
+
+        assert_eq!(observed.get(), vec![1; 64]);
     }
 
     #[test]

@@ -82,6 +82,9 @@ impl fmt::Display for Node {
     }
 }
 
+/// Diff two trees by position.
+///
+/// Child lists are compared by position. Different node shapes become replacements; moves are not inferred.
 pub fn diff(old: &Node, new: &Node) -> Vec<Patch> {
     let mut patches = Vec::new();
     diff_node(old, new, Vec::new(), &mut patches);
@@ -189,6 +192,33 @@ mod tests {
                 path: Vec::new(),
                 value: "new".to_owned(),
             }]
+        );
+    }
+
+    #[test]
+    fn different_node_shapes_remount_instead_of_moving() {
+        let old = element(
+            "ul",
+            vec![element("div", Vec::new()), element("span", Vec::new())],
+        );
+        let new = element(
+            "ul",
+            vec![element("span", Vec::new()), element("div", Vec::new())],
+        );
+        let patches = diff(&old, &new);
+
+        assert_eq!(
+            patches,
+            vec![
+                Patch::ReplaceNode {
+                    path: vec![0],
+                    node: Node::element("span"),
+                },
+                Patch::ReplaceNode {
+                    path: vec![1],
+                    node: Node::element("div"),
+                },
+            ]
         );
     }
 

@@ -30,6 +30,10 @@ fn render_html_in_namespace(node: &Node, namespace: Namespace) -> String {
 
 fn render_element(element: &Element, namespace: Namespace) -> String {
     let tag = &element.tag;
+
+    if !is_safe_tag_name(tag) {
+        return String::new();
+    }
     let child_namespace = if namespace == Namespace::Html && tag.eq_ignore_ascii_case("svg") {
         Namespace::Svg
     } else if namespace == Namespace::Svg && is_html_integration_point(tag) {
@@ -41,6 +45,7 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
     let attributes = element
         .attributes
         .iter()
+        .filter(|attribute| is_safe_attribute_name(&attribute.name))
         .map(|attribute| format!(" {}=\"{}\"", attribute.name, escape_html(&attribute.value)))
         .collect::<String>();
 
@@ -74,6 +79,26 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
     };
 
     format!("<{tag}{attributes}>{content}</{tag}>")
+}
+
+fn is_safe_tag_name(tag: &str) -> bool {
+    let mut characters = tag.chars();
+    let first = characters.next();
+
+    matches!(first, Some(first) if first.is_ascii_alphabetic())
+        && tag.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | ':' | '.')
+        })
+}
+
+fn is_safe_attribute_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    let first = characters.next();
+
+    matches!(first, Some(first) if first.is_ascii_alphabetic() || first == '_')
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | ':' | '.')
+        })
 }
 
 fn is_void_element(tag: &str) -> bool {
@@ -203,6 +228,24 @@ mod tests {
         });
 
         assert_eq!(render_html(&node), "<div class=\"card\">hello</div>");
+    }
+
+    #[test]
+    fn omits_elements_with_unsafe_tag_names() {
+        let node = element("img src=x onerror=alert(1)", Vec::new());
+
+        assert_eq!(render_html(&node), "");
+    }
+
+    #[test]
+    fn omits_attributes_with_unsafe_names() {
+        let node = Node::Element(Element {
+            tag: "div".to_owned(),
+            attributes: vec![attribute("onclick onload=\"unsafe\"", "alert(1)")],
+            children: Vec::new(),
+        });
+
+        assert_eq!(render_html(&node), "<div></div>");
     }
 
     #[test]

@@ -53,9 +53,29 @@ jobs:
                 return;
               }
 
+              const { data: pull } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: issue.number,
+              });
+              const commenter = context.payload.comment.user.login;
+              const { data: permission } = await github.rest.repos.getCollaboratorPermissionLevel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                username: commenter,
+              });
+              const canRecheck =
+                commenter === pull.user.login ||
+                ["admin", "maintain", "write"].includes(permission.permission);
+
+              if (!canRecheck) {
+                core.setOutput("targets", "[]");
+                return;
+              }
+
               core.setOutput(
                 "targets",
-                JSON.stringify([{ number: issue.number, user: issue.user.login }]),
+                JSON.stringify([{ number: pull.number, user: pull.user.login }]),
               );
               return;
             }

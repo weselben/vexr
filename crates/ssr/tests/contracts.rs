@@ -97,7 +97,6 @@ fn json_script_payload_and_following_sibling_survive_html_parsing() {
     let html = render_html(&node);
 
     let dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);
-    eprintln!("{:?}", dom.errors.borrow());
     let html = element_child(&dom.document, "html");
     let body = element_child(&html, "body");
     let div = element_child(&body, "div");
