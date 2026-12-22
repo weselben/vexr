@@ -207,4 +207,61 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn detects_attribute_changes_and_removals() {
+        let old = Node::Element(Element {
+            tag: "div".to_owned(),
+            attributes: vec![
+                Attribute {
+                    name: "class".to_owned(),
+                    value: "one".to_owned(),
+                },
+                Attribute {
+                    name: "hidden".to_owned(),
+                    value: "".to_owned(),
+                },
+            ],
+            children: Vec::new(),
+        });
+        let new = Node::Element(Element {
+            tag: "div".to_owned(),
+            attributes: vec![Attribute {
+                name: "class".to_owned(),
+                value: "two".to_owned(),
+            }],
+            children: Vec::new(),
+        });
+        let patches = diff(&old, &new);
+
+        assert_eq!(
+            patches,
+            vec![
+                Patch::SetAttribute {
+                    path: Vec::new(),
+                    attribute: Attribute {
+                        name: "class".to_owned(),
+                        value: "two".to_owned(),
+                    },
+                },
+                Patch::RemoveAttribute {
+                    path: Vec::new(),
+                    name: "hidden".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn replaces_incompatible_roots() {
+        let patches = diff(&Node::text("old"), &Node::element("div"));
+
+        assert_eq!(
+            patches,
+            vec![Patch::ReplaceNode {
+                path: Vec::new(),
+                node: Node::element("div"),
+            }]
+        );
+    }
 }

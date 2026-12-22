@@ -1,0 +1,15 @@
+[package]
+name = "vexr-conformance"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+vexr-core = { path = "../core" }
+vexr-hmr = { path = "../hmr" }
+vexr-reactive = { path = "../reactive" }
+vexr-render = { path = "../render" }
+vexr-ssr = { path = "../ssr" }
+vexr-view = { path = "../view" }

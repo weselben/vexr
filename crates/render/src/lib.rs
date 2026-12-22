@@ -101,4 +101,46 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn applies_the_full_patch_contract_in_order() {
+        let patches = vec![
+            Patch::ReplaceNode {
+                path: Vec::new(),
+                node: Node::text("replacement"),
+            },
+            Patch::RemoveAttribute {
+                path: Vec::new(),
+                name: "hidden".to_owned(),
+            },
+            Patch::InsertChild {
+                path: Vec::new(),
+                index: 1,
+                node: Node::text("inserted"),
+            },
+            Patch::RemoveChild {
+                path: Vec::new(),
+                index: 2,
+            },
+            Patch::MoveChild {
+                path: Vec::new(),
+                from: 0,
+                to: 1,
+            },
+        ];
+        let mut renderer = TestRenderer::default();
+
+        apply_patches(&mut renderer, &patches);
+
+        assert_eq!(
+            *renderer.log.borrow(),
+            vec![
+                "replace_node".to_owned(),
+                "remove_attribute".to_owned(),
+                "insert_child".to_owned(),
+                "remove_child".to_owned(),
+                "move_child".to_owned(),
+            ]
+        );
+    }
 }

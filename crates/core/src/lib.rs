@@ -45,4 +45,11 @@ mod tests {
 
         assert_eq!(Counter.render(&context, 3), vec![Node::text("count: 5")]);
     }
+
+    #[test]
+    fn falls_back_to_default_when_context_type_is_missing() {
+        let context = Context::default();
+
+        assert_eq!(Counter.render(&context, 3), vec![Node::text("count: 4")]);
+    }
 }
