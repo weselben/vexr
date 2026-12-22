@@ -157,6 +157,7 @@ fn is_json_type(value: &str) -> bool {
 
     value.eq_ignore_ascii_case("application/json")
         || value.eq_ignore_ascii_case("application/ld+json")
+        || value.eq_ignore_ascii_case("application/importmap+json")
 }
 
 fn escape_raw_text(value: &str, tag: &str) -> String {
@@ -302,6 +303,23 @@ mod tests {
         assert_eq!(
             render_html(&node),
             "<script type=\"text/javascript\" type=\"application/json\">const x = \"ready\";</script>"
+        );
+    }
+
+    #[test]
+    fn preserves_import_map_syntax() {
+        let mut node = element(
+            "script",
+            vec![Node::text(r#"{"imports":{"x":"<script <!--"}}"#)],
+        );
+
+        if let Node::Element(ref mut element) = node {
+            element.attributes = vec![attribute("type", "application/importmap+json")];
+        }
+
+        assert_eq!(
+            render_html(&node),
+            "<script type=\"application/importmap+json\">{\"imports\":{\"x\":\"\\u003cscript \\u003c!--\"}}</script>"
         );
     }
 
