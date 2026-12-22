@@ -199,6 +199,15 @@ jobs:
               per_page: 100,
             });
 
+            if (!currentLabels.some((label) => label.name === nextLabelName)) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                labels: [nextLabelName],
+              });
+            }
+
             for (const label of currentLabels) {
               if (!managedLabelNames.has(label.name) || label.name === nextLabelName) {
                 continue;
@@ -216,15 +225,6 @@ jobs:
                   throw removeError;
                 }
               }
-            }
-
-            if (!currentLabels.some((label) => label.name === nextLabelName)) {
-              await github.rest.issues.addLabels({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: issueNumber,
-                labels: [nextLabelName],
-              });
             }
 
             core.info(`PR #${issueNumber}: ${status} -> ${nextLabelName}`);

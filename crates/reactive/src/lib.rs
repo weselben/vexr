@@ -137,28 +137,38 @@ impl<T> Signal<T> {
 
     pub fn set(&self, new_value: T) {
         let value = Arc::new(new_value);
+        let old_value: Option<Arc<T>>;
+        let dispatch_value;
+
         {
             let mut notifications = self.notifications.lock().expect("notifications poisoned");
             let mut current = self.value.write().expect("signal lock poisoned");
-            *current = Arc::clone(&value);
+            old_value = Some(std::mem::replace(&mut *current, Arc::clone(&value)));
 
             if notifications.active {
                 notifications.pending.push_back(value);
-                return;
-            }
-
-            if let Some(next_value) = notifications.pending.pop_front() {
+                dispatch_value = None;
+            } else if let Some(next_value) = notifications.pending.pop_front() {
                 notifications.pending.push_back(value);
-                drop(notifications);
-                drop(current);
-                self.notify(next_value);
-                return;
+                notifications.active = true;
+                dispatch_value = Some(next_value);
+            } else {
+                notifications.active = true;
+                dispatch_value = Some(value);
             }
-
-            notifications.active = true;
         }
 
-        self.notify(value);
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(old_value))) {
+            self.notifications
+                .lock()
+                .expect("notifications poisoned")
+                .active = false;
+            resume_unwind(payload);
+        }
+
+        if let Some(value) = dispatch_value {
+            self.notify(value);
+        }
     }
 
     fn notify(&self, value: Arc<T>) {
@@ -304,6 +314,68 @@ mod tests {
         }
 
         assert_eq!(observed.get(), vec![1; 64]);
+    }
+
+    #[test]
+    fn recovery_reclaims_dispatch_ownership_before_notifying() {
+        let signal = Signal::new(0_u32);
+        let signal_for_callback = signal.clone();
+        let saw_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let saw_active_in_callback = saw_active.clone();
+
+        signal.subscribe(move |_| {
+            saw_active_in_callback.store(
+                signal_for_callback
+                    .notifications
+                    .lock()
+                    .expect("lock")
+                    .active,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+        });
+
+        let signal_for_panicking_callback = signal.clone();
+        signal.subscribe(move |value| {
+            if **value == 1 {
+                signal_for_panicking_callback.set(2);
+                panic!("subscriber panic");
+            }
+        });
+
+        assert!(catch_unwind(AssertUnwindSafe(|| signal.set(1))).is_err());
+        signal.set(3);
+
+        assert!(saw_active.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn replaced_value_drops_after_runtime_locks_release() {
+        #[derive(Clone, Default)]
+        struct ReentrantDrop {
+            signal: Arc<Mutex<Option<Signal<ReentrantDrop>>>>,
+        }
+
+        impl Drop for ReentrantDrop {
+            fn drop(&mut self) {
+                if let Some(signal) = self.signal.lock().expect("holder lock").as_ref() {
+                    assert!(signal.value.try_write().is_ok());
+                    assert!(signal.notifications.try_lock().is_ok());
+                }
+            }
+        }
+
+        let holder = Arc::new(Mutex::new(None));
+        let signal = Signal::new(ReentrantDrop {
+            signal: holder.clone(),
+        });
+        *holder.lock().expect("holder lock") = Some(signal.clone());
+
+        signal.set(ReentrantDrop {
+            signal: holder.clone(),
+        });
+
+        let retained_signal = holder.lock().expect("holder lock").take();
+        drop(retained_signal);
     }
 
     #[test]

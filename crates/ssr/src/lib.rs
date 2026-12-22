@@ -49,7 +49,7 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
         .map(|attribute| format!(" {}=\"{}\"", attribute.name, escape_html(&attribute.value)))
         .collect::<String>();
 
-    if is_void_element(tag) {
+    if namespace == Namespace::Html && is_void_element(tag) {
         return format!("<{tag}{attributes}>");
     }
 
@@ -390,6 +390,22 @@ mod tests {
         assert_eq!(
             render_html(&node),
             "<div><script>const x = \"<!--<script>\";/*-->*/</script><p>after</p></div>"
+        );
+    }
+
+    #[test]
+    fn serializes_svg_children_even_for_html_void_names() {
+        let node = element(
+            "svg",
+            vec![element(
+                "source",
+                vec![element("title", vec![Node::text("art")])],
+            )],
+        );
+
+        assert_eq!(
+            render_html(&node),
+            "<svg><source><title>art</title></source></svg>"
         );
     }
 
