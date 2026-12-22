@@ -82,15 +82,14 @@ fn text_content(node: &Handle) -> String {
 fn contains_element(node: &Handle, tag: &str) -> bool {
     let mut children = node.children.borrow().iter().cloned().collect::<Vec<_>>();
     while let Some(child) = children.pop() {
-        match &child.data {
-            NodeData::Element { name, .. } => {
-                let local_name: &str = name.local.as_ref();
-                if local_name == tag {
-                    return true;
-                }
+        if let NodeData::Element { name, .. } = &child.data {
+            let local_name: &str = name.local.as_ref();
+            if local_name == tag {
+                return true;
             }
-            _ => children.extend(child.children.borrow().iter().cloned()),
         }
+
+        children.extend(child.children.borrow().iter().cloned());
     }
     false
 }
@@ -197,6 +196,120 @@ fn mathml_text_integration_children_keep_malignmark_mathml_namespace() {
         "math",
         Vec::new(),
         vec![element("mtext", Vec::new(), vec![malignmark])],
+    ));
+
+    assert!(html.contains("&lt;img"));
+    assert!(!contains_element(&parsed_document(html).document, "img"));
+}
+
+#[test]
+fn dom_traversal_helper_finds_nested_elements() {
+    let html = render_html(&element(
+        "div",
+        Vec::new(),
+        vec![element(
+            "span",
+            Vec::new(),
+            vec![element("img", Vec::new(), Vec::new())],
+        )],
+    ));
+
+    assert!(contains_element(&parsed_document(html).document, "img"));
+}
+
+#[test]
+fn nested_svg_inside_svg_integration_point_stays_svg() {
+    let script = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("<img src=x onerror=alert(1)>")],
+    );
+    let nested_svg = element("svg", Vec::new(), vec![script]);
+    let html = render_html(&element(
+        "svg",
+        Vec::new(),
+        vec![element("foreignObject", Vec::new(), vec![nested_svg])],
+    ));
+
+    assert!(html.contains("&lt;img"));
+    assert!(!contains_element(&parsed_document(html).document, "img"));
+}
+
+#[test]
+fn mglyph_inside_svg_integration_point_uses_html_parsing() {
+    let script = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("<img src=x onerror=alert(1)>")],
+    );
+    let mglyph = element("mglyph", Vec::new(), vec![script]);
+    let html = render_html(&element(
+        "svg",
+        Vec::new(),
+        vec![element("foreignObject", Vec::new(), vec![mglyph])],
+    ));
+
+    assert!(html.contains("<img"));
+}
+
+#[test]
+fn html_encoded_annotation_xml_has_no_mathml_text_exception() {
+    let script = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("<img src=x onerror=alert(1)>")],
+    );
+    let mglyph = element("mglyph", Vec::new(), vec![script]);
+    let annotation = element(
+        "annotation-xml",
+        vec![Attribute {
+            name: "encoding".to_owned(),
+            value: "text/html".to_owned(),
+        }],
+        vec![mglyph],
+    );
+    let html = render_html(&element("math", Vec::new(), vec![annotation]));
+
+    assert!(html.contains("<img"));
+}
+
+#[test]
+fn plain_annotation_xml_enters_svg_for_child_svg() {
+    let script = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("<img src=x onerror=alert(1)>")],
+    );
+    let nested_svg = element(
+        "svg",
+        Vec::new(),
+        vec![element("foreignObject", Vec::new(), vec![script])],
+    );
+    let annotation = element(
+        "annotation-xml",
+        vec![Attribute {
+            name: "encoding".to_owned(),
+            value: "application/xml".to_owned(),
+        }],
+        vec![nested_svg],
+    );
+    let html = render_html(&element("math", Vec::new(), vec![annotation]));
+
+    assert!(html.contains("<img"));
+}
+
+#[test]
+fn svg_inside_mathml_text_integration_point_stays_svg() {
+    let script = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("<img src=x onerror=alert(1)>")],
+    );
+    let nested_svg = element("svg", Vec::new(), vec![script]);
+    let html = render_html(&element(
+        "math",
+        Vec::new(),
+        vec![element("mtext", Vec::new(), vec![nested_svg])],
     ));
 
     assert!(html.contains("&lt;img"));

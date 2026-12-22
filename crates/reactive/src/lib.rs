@@ -264,12 +264,12 @@ impl<T> Signal<T> {
 
 impl<T: Clone> Signal<T> {
     pub fn get(&self) -> T {
-        let value = self.value.read().expect("signal lock poisoned").clone();
-        let value = T::clone(value.as_ref());
         if let Some(value) = self.claim_pending() {
             self.notify(value);
         }
-        value
+
+        let value = self.value.read().expect("signal lock poisoned").clone();
+        T::clone(value.as_ref())
     }
 }
 
@@ -702,6 +702,63 @@ mod tests {
         let value = signal.get();
         assert!(holder.lock().expect("holder lock").is_some());
         let _ = value;
+    }
+
+    #[test]
+    fn get_drains_pending_notifications_before_cloning_value() {
+        struct TrackedClone {
+            id: u32,
+            events: Arc<Mutex<Vec<&'static str>>>,
+        }
+
+        impl Clone for TrackedClone {
+            fn clone(&self) -> Self {
+                self.events.lock().expect("events lock").push("clone");
+                Self {
+                    id: self.id,
+                    events: self.events.clone(),
+                }
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let signal = Signal::new(TrackedClone {
+            id: 0,
+            events: events.clone(),
+        });
+        let observed = events.clone();
+        let signal_in_callback = signal.clone();
+
+        signal.subscribe(move |value| {
+            observed.lock().expect("events lock").push("notify");
+
+            if value.id == 1 {
+                signal_in_callback.set(TrackedClone {
+                    id: 2,
+                    events: value.events.clone(),
+                });
+            }
+
+            if value.id != 0 {
+                panic!("subscriber panic");
+            }
+        });
+
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            signal.set(TrackedClone {
+                id: 1,
+                events: events.clone(),
+            });
+        }));
+        assert!(result.is_err());
+        events
+            .lock()
+            .expect("events lock")
+            .retain(|event| *event != "notify");
+
+        let result = catch_unwind(AssertUnwindSafe(|| signal.get()));
+        assert!(result.is_err());
+        assert!(!events.lock().expect("events lock").contains(&"clone"));
     }
 
     #[test]
