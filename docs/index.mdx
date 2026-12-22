@@ -1,0 +1,20 @@
+---
+title: "Introduction"
+description: "Vexr is a Rust-first, component-oriented UI framework."
+---
+
+Vexr is a Rust-first, component-oriented UI framework monorepo.
+
+It targets the same developer comfort model as React and Nuxt while keeping the runtime in Rust. The framework favors predictable server behavior, incremental updates, and a small dependency surface.
+
+## Goals
+
+- Component-first authoring with minimal ceremony.
+- Predictable state and rendering semantics.
+- Incremental HMR instead of global rebuilds.
+- Stable server memory and latency behavior.
+- Rust-native APIs without an embedded JavaScript runtime.
+
+## Workspace
+
+Vexr is split into focused crates rather than a monolithic framework binary. The `vexr` facade is the user-facing entrypoint; implementation crates remain internal unless they are intentionally stable.

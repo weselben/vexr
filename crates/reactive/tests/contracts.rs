@@ -1,4 +1,4 @@
-use super::*;
+use vexr_reactive::{Signal, StateKey};
 
 #[test]
 fn state_key_contract_is_stable_across_clones() {

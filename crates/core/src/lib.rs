@@ -7,10 +7,6 @@ pub trait Component<P>: Send + Sync + 'static {
     fn render(&self, context: &Context, props: P) -> Vec<Node>;
 }
 
-#[cfg(test)]
-#[path = "lib.contract.rs"]
-mod contract;
-
 #[derive(Default)]
 pub struct Context {
     values: HashMap<TypeId, Box<dyn Any + Send + Sync>>,

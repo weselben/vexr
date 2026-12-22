@@ -1,5 +1,5 @@
-use super::*;
-use vexr_view::Attribute;
+use vexr_ssr::render_html;
+use vexr_view::{Attribute, Element, Node};
 
 fn element(tag: &str, attributes: Vec<Attribute>, children: Vec<Node>) -> Node {
     Node::Element(Element {

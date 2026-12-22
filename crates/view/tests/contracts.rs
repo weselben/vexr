@@ -1,4 +1,4 @@
-use super::*;
+use vexr_view::{diff, Attribute, Element, Node, Patch};
 
 #[test]
 fn node_contract_preserves_constructed_ir() {

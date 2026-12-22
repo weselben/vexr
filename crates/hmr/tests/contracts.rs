@@ -1,5 +1,5 @@
-use super::*;
-use vexr_view::{Attribute, Element};
+use vexr_hmr::{classify, EditKind, Envelope};
+use vexr_view::{Attribute, Element, Node};
 
 fn element(tag: &str, attributes: Vec<Attribute>, children: Vec<Node>) -> Node {
     Node::Element(Element {

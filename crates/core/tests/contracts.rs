@@ -1,4 +1,5 @@
-use super::*;
+use vexr_core::{Component, Context};
+use vexr_view::Node;
 
 struct ContractComponent;
 

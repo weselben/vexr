@@ -17,10 +17,6 @@ pub fn render_html(node: &Node) -> String {
     render_html_in_namespace(node, Namespace::Html)
 }
 
-#[cfg(test)]
-#[path = "lib.contract.rs"]
-mod contract;
-
 fn render_html_in_namespace(node: &Node, namespace: Namespace) -> String {
     match node {
         Node::Text(value) => escape_html(value),

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::*;
+use vexr_render::{apply_patches, HostRenderer};
 use vexr_view::{Attribute, Node, Patch};
 
 #[derive(Default)]

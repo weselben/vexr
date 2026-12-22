@@ -152,10 +152,6 @@ impl<T> Signal<T> {
     }
 }
 
-#[cfg(test)]
-#[path = "lib.contract.rs"]
-mod contract;
-
 impl<T: Clone> Signal<T> {
     pub fn get(&self) -> T {
         self.value

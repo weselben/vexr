@@ -52,7 +52,6 @@ jobs:
               ":(glob,exclude)**/fixtures/**",
               ":(glob,exclude)**/testdata/**",
               ":(glob,exclude)**/*_test.rs",
-              ":(glob,exclude)**/*.contract.rs",
             ];
 
             const sumNumstat = (text) =>
