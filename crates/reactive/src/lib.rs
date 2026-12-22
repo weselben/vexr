@@ -263,6 +263,8 @@ impl<T> Signal<T> {
 }
 
 impl<T: Clone> Signal<T> {
+    /// Returns the committed value and synchronously drains queued
+    /// notifications when the caller is the first reader to recover them.
     pub fn get(&self) -> T {
         if let Some(value) = self.claim_pending() {
             self.notify(value);

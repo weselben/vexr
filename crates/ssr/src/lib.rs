@@ -7,6 +7,53 @@ const VOID_ELEMENTS: [&str; 13] = [
 
 const RAW_TEXT_ELEMENTS: [&str; 2] = ["script", "style"];
 
+const HTML_BREAKOUT_ELEMENTS: [&str; 44] = [
+    "b",
+    "big",
+    "blockquote",
+    "body",
+    "br",
+    "center",
+    "code",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "embed",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "hr",
+    "i",
+    "img",
+    "li",
+    "listing",
+    "menu",
+    "meta",
+    "nobr",
+    "ol",
+    "p",
+    "pre",
+    "ruby",
+    "s",
+    "small",
+    "span",
+    "strong",
+    "strike",
+    "sub",
+    "sup",
+    "table",
+    "tt",
+    "u",
+    "ul",
+    "var",
+];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Namespace {
     Html,
@@ -17,6 +64,12 @@ enum Namespace {
     MathmlAnnotation,
 }
 
+/// Serializes a trusted view tree into HTML.
+///
+/// This is a serializer, not a sanitizer. It escapes ordinary text and quoted
+/// attribute values, but deliberately preserves executable raw-text syntax in
+/// `script` and `style`. Callers must not place untrusted data in those
+/// contexts and must validate active elements and URL-valued attributes.
 pub fn render_html(node: &Node) -> String {
     render_html_in_namespace(node, Namespace::Html)
 }
@@ -76,13 +129,17 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
             Namespace::Html
         }
     } else if effective_namespace == Namespace::Svg {
-        if is_svg_html_integration_point(tag) {
+        if is_html_breakout_element(element) {
+            Namespace::Html
+        } else if is_svg_html_integration_point(tag) {
             Namespace::HtmlIntegration
         } else {
             Namespace::Svg
         }
     } else if effective_namespace == Namespace::Mathml {
-        if is_mathml_text_integration_point(element) {
+        if is_html_breakout_element(element) {
+            Namespace::Html
+        } else if is_mathml_text_integration_point(element) {
             Namespace::MathmlTextIntegration
         } else if tag.eq_ignore_ascii_case("annotation-xml") {
             if is_html_encoded_annotation_xml(element) {
@@ -173,6 +230,22 @@ fn is_svg_html_integration_point(tag: &str) -> bool {
     ["foreignObject", "desc", "title"]
         .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(tag))
+}
+
+fn is_html_breakout_element(element: &Element) -> bool {
+    if HTML_BREAKOUT_ELEMENTS
+        .iter()
+        .any(|candidate| element.tag.eq_ignore_ascii_case(candidate))
+    {
+        return true;
+    }
+
+    element.tag.eq_ignore_ascii_case("font")
+        && element.attributes.iter().any(|attribute| {
+            ["color", "face", "size"]
+                .iter()
+                .any(|name| attribute.name.eq_ignore_ascii_case(name))
+        })
 }
 
 fn is_mathml_integration_element(tag: &str) -> bool {

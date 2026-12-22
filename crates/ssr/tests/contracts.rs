@@ -98,6 +98,24 @@ fn parsed_document(html: String) -> RcDom {
     parse_document(RcDom::default(), ParseOpts::default()).one(html)
 }
 
+fn first_element(node: &Handle, tag: &str) -> Option<Handle> {
+    let children = node.children.borrow().iter().cloned().collect::<Vec<_>>();
+    for child in children {
+        if let NodeData::Element { name, .. } = &child.data {
+            let local_name: &str = name.local.as_ref();
+            if local_name == tag {
+                return Some(child.clone());
+            }
+        }
+
+        if let Some(found) = first_element(&child, tag) {
+            return Some(found);
+        }
+    }
+
+    None
+}
+
 #[test]
 fn json_script_payload_and_following_sibling_survive_html_parsing() {
     let script = Node::Element(Element {
@@ -314,4 +332,25 @@ fn svg_inside_mathml_text_integration_point_stays_svg() {
 
     assert!(html.contains("&lt;img"));
     assert!(!contains_element(&parsed_document(html).document, "img"));
+}
+
+#[test]
+fn html_breakout_inside_nested_svg_enters_html_namespace() {
+    let script = element(
+        "script",
+        Vec::new(),
+        vec![Node::text("const x = \"ready\";")],
+    );
+    let div = element("div", Vec::new(), vec![script]);
+    let nested_svg = element("svg", Vec::new(), vec![div]);
+    let html = render_html(&element(
+        "svg",
+        Vec::new(),
+        vec![element("foreignObject", Vec::new(), vec![nested_svg])],
+    ));
+
+    assert!(html.contains("<div><script>const x = \"ready\";</script></div>"));
+    let dom = parsed_document(html);
+    assert!(first_element(&dom.document, "div").is_some());
+    assert!(first_element(&dom.document, "script").is_some());
 }
