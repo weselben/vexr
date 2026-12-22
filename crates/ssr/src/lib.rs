@@ -32,6 +32,8 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
     let tag = &element.tag;
     let child_namespace = if namespace == Namespace::Html && tag.eq_ignore_ascii_case("svg") {
         Namespace::Svg
+    } else if namespace == Namespace::Svg && is_html_integration_point(tag) {
+        Namespace::Html
     } else {
         namespace
     };
@@ -61,7 +63,7 @@ fn render_element(element: &Element, namespace: Namespace) -> String {
     };
 
     let content = if namespace == Namespace::Html && tag.eq_ignore_ascii_case("script") {
-        guard_script_double_escape(content)
+        guard_script_double_escape(content, element)
     } else {
         content
     };
@@ -86,6 +88,12 @@ fn is_raw_text_element(tag: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(tag))
 }
 
+fn is_html_integration_point(tag: &str) -> bool {
+    ["foreignObject", "desc", "title"]
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(tag))
+}
+
 fn render_raw_child(node: &Node, namespace: Namespace) -> String {
     match node {
         Node::Text(value) => value.clone(),
@@ -97,7 +105,11 @@ fn render_raw_child(node: &Node, namespace: Namespace) -> String {
     }
 }
 
-fn guard_script_double_escape(content: String) -> String {
+fn guard_script_double_escape(content: String, element: &Element) -> String {
+    if is_json_script(element) {
+        return content;
+    }
+
     if contains_ascii_case_insensitive(&content, "<!--")
         && contains_ascii_case_insensitive(&content, "<script")
     {
@@ -105,6 +117,16 @@ fn guard_script_double_escape(content: String) -> String {
     }
 
     content
+}
+
+fn is_json_script(element: &Element) -> bool {
+    element.attributes.iter().any(|attribute| {
+        attribute.name.eq_ignore_ascii_case("type")
+            && attribute
+                .value
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+    })
 }
 
 fn escape_raw_text(value: &str, tag: &str) -> String {
@@ -277,6 +299,70 @@ mod tests {
         assert_eq!(
             render_html(&node),
             "<div><script>const x = \"<!--<script>\";/*-->*/</script><p>after</p></div>"
+        );
+    }
+
+    #[test]
+    fn treats_svg_html_integration_points_as_html() {
+        let script = element("script", vec![Node::text("const x = \"ready\";")]);
+        let style = element("style", vec![Node::text("a:before { content: \"/\"; }")]);
+        let node = element("svg", vec![element("foreignObject", vec![script, style])]);
+
+        assert_eq!(
+            render_html(&node),
+            "<svg><foreignObject><script>const x = \"ready\";</script><style>a:before { content: \"/\"; }</style></foreignObject></svg>"
+        );
+    }
+
+    #[test]
+    fn keeps_direct_svg_scripts_escaped() {
+        let node = element(
+            "svg",
+            vec![element("script", vec![Node::text("const x = \"ready\";")])],
+        );
+
+        assert_eq!(
+            render_html(&node),
+            "<svg><script>const x = &quot;ready&quot;;</script></svg>"
+        );
+    }
+
+    #[test]
+    fn treats_svg_desc_and_title_as_html_integration_points() {
+        let node = element(
+            "svg",
+            vec![
+                element(
+                    "desc",
+                    vec![element("script", vec![Node::text("const x = \"ready\";")])],
+                ),
+                element(
+                    "title",
+                    vec![element(
+                        "style",
+                        vec![Node::text("a:before { content: \"/\"; }")],
+                    )],
+                ),
+            ],
+        );
+
+        assert_eq!(
+            render_html(&node),
+            "<svg><desc><script>const x = \"ready\";</script></desc><title><style>a:before { content: \"/\"; }</style></title></svg>"
+        );
+    }
+
+    #[test]
+    fn preserves_json_script_payloads() {
+        let script = Node::Element(Element {
+            tag: "script".to_owned(),
+            attributes: vec![attribute("type", "application/json")],
+            children: vec![Node::text("{\"x\":\"<script> <!--\"}")],
+        });
+
+        assert_eq!(
+            render_html(&script),
+            "<script type=\"application/json\">{\"x\":\"<script> <!--\"}</script>"
         );
     }
 }

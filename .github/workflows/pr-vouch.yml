@@ -79,6 +79,9 @@ jobs:
     if: ${{ needs.collect-targets.outputs.targets != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: pr-vouch-label-${{ matrix.target.number }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write

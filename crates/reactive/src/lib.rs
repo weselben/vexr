@@ -174,6 +174,7 @@ impl<T> Clone for Signal<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     #[test]
     fn state_key_is_stable_for_the_same_name() {
@@ -218,5 +219,31 @@ mod tests {
         });
 
         signal.set(1);
+    }
+
+    #[test]
+    fn notifications_allow_same_signal_reentrancy() {
+        let signal = Signal::new(0_u32);
+        let signal_in_callback = signal.clone();
+        let observed = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let observed_in_callback = observed.clone();
+
+        signal.subscribe(move |value| {
+            let value = **value;
+            observed_in_callback
+                .lock()
+                .expect("observed lock")
+                .push(value);
+
+            if value == 0 {
+                let _ = signal_in_callback.get();
+                signal_in_callback.subscribe(|_| {});
+                signal_in_callback.set(1);
+            }
+        });
+
+        signal.set(0);
+
+        assert_eq!(*observed.lock().expect("observed lock"), vec![0, 1]);
     }
 }
